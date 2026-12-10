@@ -274,6 +274,18 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import {
+  SidebarNeedsMeInbox,
+  SidebarSmartGroups,
+  SidebarSmartToolbar,
+  type SidebarSmartActions,
+} from "./sidebar/SidebarSmartView";
+import {
+  NO_SMART_FILTERS,
+  type SidebarSmartFilters,
+  type SidebarSmartThread,
+  type SidebarSmartViewMode,
+} from "./sidebar/SidebarSmartView.logic";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1400,6 +1412,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+  // Smart views: the stock list ("default") or grouped sections by topic, status, host or project.
+  const [smartViewMode, setSmartViewMode] = useState<SidebarSmartViewMode>("default");
+  const [smartFilters, setSmartFilters] = useState<SidebarSmartFilters>(NO_SMART_FILTERS);
+  const smartNowMinute = useNowMinute();
 
   const setThreadGroups = useSetThreadGroups();
   const logicalProjectKeys = new Map(
@@ -3487,6 +3503,96 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+
+  // Every listed thread with the section the stock list gives it, for the smart views and inbox.
+  const smartEntries: SidebarSmartThread[] = [
+    ...pinnedThreads.map((thread) => ({ thread, section: "pinned" as const })),
+    ...activeThreads.map((thread) => ({ thread, section: "active" as const })),
+    ...workingThreads.map((thread) => ({ thread, section: "working" as const })),
+    ...snoozedThreads.map((thread) => ({ thread, section: "snoozed" as const })),
+    ...settledThreads.map((thread) => ({ thread, section: "settled" as const })),
+  ].map((entry) => ({ ...entry, key: threadShellKey(entry.thread) }));
+  const smartProviders = [
+    ...new Map(
+      smartEntries.map(({ thread }) => {
+        const entry = providerEntriesByEnvironment
+          .get(thread.environmentId)
+          ?.get(thread.providerInstanceId);
+        return [
+          thread.providerInstanceId,
+          { id: thread.providerInstanceId, label: entry?.displayName ?? thread.providerInstanceId },
+        ] as const;
+      }),
+    ).values(),
+  ];
+  const smartActions: SidebarSmartActions = {
+    onSettle: (targets) => {
+      if (!checkThreadOperations(targets, true)) return;
+      settleThreads(targets.map(threadShellKey));
+    },
+    onSnooze: (targets) => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(9, 0, 0, 0);
+      void snoozeThreads(targets, { snoozedUntil: tomorrow.toISOString() });
+    },
+    onArchive: (targets) => {
+      if (targets.length === 0 || !checkThreadOperations(targets)) return;
+      const api = readLocalApi();
+      if (!api) return;
+      void (async () => {
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            targets.length === 1
+              ? gt`Archive thread "${{ title: targets[0]!.title }}"?`
+              : gt`Archive ${{ count: targets.length }} threads?`,
+          ),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+        let failed = 0;
+        for (const target of targets) {
+          const result = await archiveThread(scopeThreadRef(target.environmentId, target.id));
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) failed += 1;
+        }
+        if (failed > 0) {
+          toastManager.add({
+            type: "error",
+            title: gt`Failed to archive ${{ count: failed }} threads`,
+          });
+        }
+      })();
+    },
+  };
+  const renderSmartRow = (entry: SidebarSmartThread) => {
+    const { thread, key } = entry;
+    const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
+    return (
+      <SidebarSearchResultRow
+        key={key}
+        isSettled={entry.section === "settled"}
+        thread={thread}
+        project={projectByKey.get(projectKey) ?? null}
+        projectIconFallbacks={projectIconFallbacksByKey.get(projectKey)}
+        projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
+        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
+        providerEntryByInstanceId={
+          providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+        }
+        isHighlighted={false}
+        scrollIntoView={false}
+        isRouteActive={routeRowThreadKey === key}
+        resultId={`sidebar-smart-row-${key}`}
+        searchMatch={null}
+        searchQuery=""
+        onHighlight={() => {}}
+        onSelect={() => navigateToThread(scopeThreadRef(thread.environmentId, thread.id))}
+        onContextMenu={handleSearchResultContextMenu}
+        onFileDropThreads={handleThreadFileDrop}
+      />
+    );
+  };
+  const smartView = smartViewMode === "default" ? null : smartViewMode;
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3536,10 +3642,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarSmartToolbar
+              mode={smartViewMode}
+              onModeChange={setSmartViewMode}
+              filters={smartFilters}
+              onFiltersChange={setSmartFilters}
+              providers={smartProviders}
+            />
           </SidebarGroup>
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {!isSearchingThreads ? (
+            <DndContext sensors={dndSensors} autoScroll={false}>
+              <SidebarNeedsMeInbox
+                entries={smartEntries}
+                renderRow={renderSmartRow}
+                actions={smartActions}
+              />
+              {smartView !== null ? (
+                <SidebarSmartGroups
+                  mode={smartView}
+                  entries={smartEntries}
+                  filters={smartFilters}
+                  hostLabel={(thread) => environmentLabelById.get(thread.environmentId) ?? null}
+                  projectLabel={(thread) =>
+                    projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                    null
+                  }
+                  renderRow={renderSmartRow}
+                  actions={smartActions}
+                  nowMs={Date.parse(`${smartNowMinute}:00.000Z`)}
+                />
+              ) : null}
+            </DndContext>
+          ) : null}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
@@ -3625,7 +3762,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
+          {showEmptyState && smartView === null ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -3665,7 +3802,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {!isSearchingThreads && smartView === null ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
