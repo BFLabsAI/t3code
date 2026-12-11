@@ -285,6 +285,7 @@ import {
   type SidebarSmartFilters,
   type SidebarSmartThread,
   type SidebarSmartViewMode,
+  smartViewRowLayout,
 } from "./sidebar/SidebarSmartView.logic";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -1257,6 +1258,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const smartRowLayout = smartViewRowLayout(rowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3576,7 +3578,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         sortableDisabled
         thread={thread}
         variant="card"
-        layout={rowLayout}
+        layout={smartRowLayout}
         section={section}
         variantAction={
           section === "snoozed" ? "unsnooze" : section === "settled" ? "unsettle" : "settle"
