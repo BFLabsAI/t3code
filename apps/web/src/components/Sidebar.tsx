@@ -3566,28 +3566,64 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const renderSmartRow = (entry: SidebarSmartThread) => {
     const { thread, key } = entry;
     const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
+    const section = entry.section;
+    // Same full row as the default view, so every grouping shows host, agent, PRs and checks.
     return (
-      <SidebarSearchResultRow
+      <MemoSortableThreadRow
         key={key}
-        isSettled={entry.section === "settled"}
+        sortableId={`smart:${key}`}
+        contextDrag={false}
+        sortableDisabled
         thread={thread}
+        variant="card"
+        layout={rowLayout}
+        section={section}
+        variantAction={
+          section === "snoozed" ? "unsnooze" : section === "settled" ? "unsettle" : "settle"
+        }
+        settlementSupported={serverConfigs.has(thread.environmentId)}
+        snoozeSupported={serverConfigs.has(thread.environmentId)}
+        pinningSupported={serverConfigs.has(thread.environmentId)}
+        multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
+        isPinned={thread.pinnedAt != null}
+        dropVerb={null}
+        dragOverPinned={false}
+        sweepAction={actionSweep?.keys.has(key) ? actionSweep.action : null}
+        snoozeWakeLabelText={
+          section === "snoozed" && thread.snoozedUntil != null
+            ? snoozeWakeLabel(thread.snoozedUntil, { now: new Date().toISOString() }, messages)
+            : null
+        }
+        wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+        isActive={routeRowThreadKey === key}
+        isRouteThread={routeThreadKey === key}
+        readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+        jumpLabel={null}
+        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
         project={projectByKey.get(projectKey) ?? null}
         projectIconFallbacks={projectIconFallbacksByKey.get(projectKey)}
         projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
-        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-        environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
         providerEntryByInstanceId={
           providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
         }
-        isHighlighted={false}
-        scrollIntoView={false}
-        isRouteActive={routeRowThreadKey === key}
-        resultId={`sidebar-smart-row-${key}`}
-        searchMatch={null}
-        searchQuery=""
-        onHighlight={() => {}}
-        onSelect={() => navigateToThread(scopeThreadRef(thread.environmentId, thread.id))}
-        onContextMenu={handleSearchResultContextMenu}
+        timestampFormat={timestampFormat}
+        onThreadClick={handleThreadClickStable}
+        onThreadActivate={navigateToThread}
+        onStartRename={startThreadRename}
+        onRenameTitleChange={setRenamingTitle}
+        onCommitRename={commitThreadRename}
+        onCancelRename={cancelThreadRename}
+        isRenaming={renamingThreadKey === key}
+        renamingTitle={renamingThreadKey === key ? renamingTitle : ""}
+        onContextMenu={handleThreadContextMenu}
+        onSettle={attemptSettleStable}
+        onActionSweepStart={startActionSweep}
+        onUnsettle={attemptUnsettle}
+        onSnooze={attemptSnooze}
+        onUnsnooze={attemptUnsnooze}
+        onUnpin={attemptUnpin}
+        onAcknowledgeWoke={acknowledgeWoke}
         onFileDropThreads={handleThreadFileDrop}
       />
     );
