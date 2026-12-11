@@ -1,4 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  SidebarRowItemId,
+  SidebarRowLayout,
+  SidebarRowToken,
+} from "@t3tools/client-runtime/thread-row-layout";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -252,4 +257,43 @@ export function buildSmartGroups(input: {
       }));
     }
   }
+}
+
+const SMART_ROW_HEADER_IDS = new Set<SidebarRowItemId>(["projectIcon", "projectName"]);
+const SMART_ROW_TITLE_IDS = new Set<SidebarRowItemId>(["title", "time"]);
+
+function smartRowToken(
+  tokens: ReadonlyArray<SidebarRowToken>,
+  id: SidebarRowItemId,
+): SidebarRowToken {
+  return tokens.find((token) => token.id === id) ?? { id, form: null, key: id };
+}
+
+/**
+ * Smart views list threads from many projects, so each card leads with its project:
+ * project, then title with status and time, then host, PRs, issues and agent.
+ */
+export function smartViewRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  const all = [...layout.top, ...layout.middle, ...layout.bottom, ...layout.hidden];
+  const visible = [...layout.top, ...layout.middle, ...layout.bottom];
+  const details = visible.filter(
+    (token) =>
+      token.id !== "spacer" &&
+      !SMART_ROW_HEADER_IDS.has(token.id) &&
+      !SMART_ROW_TITLE_IDS.has(token.id),
+  );
+  const agentsAt = details.findIndex((token) => token.id === "agents");
+  const bottom =
+    agentsAt === -1
+      ? details
+      : [...details.slice(0, agentsAt), smartRowToken(all, "spacer"), ...details.slice(agentsAt)];
+  return {
+    top: [smartRowToken(all, "projectIcon"), smartRowToken(all, "projectName")],
+    middle: [smartRowToken(all, "title"), smartRowToken(all, "time")],
+    bottom,
+    hidden: layout.hidden.filter(
+      (token) => !SMART_ROW_HEADER_IDS.has(token.id) && !SMART_ROW_TITLE_IDS.has(token.id),
+    ),
+    keepLines: layout.keepLines,
+  };
 }
