@@ -1,3 +1,14 @@
+/** Visible product name of this fork. Desktop still injects the upstream name. */
+export const WEB_APP_BASE_NAME = "BF Code";
+const UPSTREAM_APP_BASE_NAME = "T3 Code";
+
+/** Shows this fork's name in place of the upstream name a desktop shell injects. */
+export function rebrandAppName(name: string): string {
+  return name.startsWith(UPSTREAM_APP_BASE_NAME)
+    ? WEB_APP_BASE_NAME + name.slice(UPSTREAM_APP_BASE_NAME.length)
+    : name;
+}
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
